@@ -2,6 +2,9 @@ name: Gerar painel
 on:
   schedule:
     - cron: "7 */3 * * *"  # a cada 3h (UTC; 03:07 UTC = 00:07 em Brasília, virada do dia)
+    # reservas da virada do dia (00:23 e 01:41 em Brasília), caso o GitHub atrase ou pule a anterior
+    - cron: "23 3 * * *"
+    - cron: "41 4 * * *"
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,4 +28,12 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
-      - uses: actions/deploy-pages@v4
+      - id: deploy
+        uses: actions/deploy-pages@v4
+        continue-on-error: true
+      - name: Esperar antes de tentar publicar de novo
+        if: steps.deploy.outcome == 'failure'
+        run: sleep 60
+      - name: Publicar (segunda tentativa)
+        if: steps.deploy.outcome == 'failure'
+        uses: actions/deploy-pages@v4

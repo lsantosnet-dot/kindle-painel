@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Painel para Kindle Paperwhite 3 (1072x1448): calendario, feriados e clima do dia de Belo Horizonte.
+"""Painel para Kindle Paperwhite 3 (1072x1448): calendario, feriados, contador de viagem,
+clima do dia de Belo Horizonte e phrasal verb do dia.
 
 Sem hora no corpo do painel (so o rodape informa quando a imagem foi gerada).
 
@@ -23,12 +24,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from PIL import Image, ImageDraw, ImageFont
 
+from phrasal_verbs import VERBOS
+
 # ---------------- Configuracao ----------------
 W, H = 1072, 1448
 LAT, LON = -19.9167, -43.9345          # Belo Horizonte
 CIDADE = "Belo Horizonte"
 PORT = 8000
 WEATHER_TTL = 10 * 60
+PAD = 56
+VIAGEM = ("Fortaleza", date(2027, 1, 21))  # contador; some depois da data
+INICIO_VERBOS = date(2026, 12, 27)     # dia do primeiro phrasal verb da lista
 
 try:
     from zoneinfo import ZoneInfo
@@ -243,77 +249,106 @@ def render(weather, battery=None, now=None):
     hoje = now.date()
     img = Image.new("L", (W, H), 255)
     d = ImageDraw.Draw(img)
-    pad = 56
 
-    # --- Mes, dia e dia da semana ---
-    centered(d, 40, MESES[hoje.month - 1].upper() + " " + str(hoje.year), font(40, True), fill=90)
-    centered(d, 70, str(hoje.day), font(330, True))
-    centered(d, 450, DIAS[hoje.weekday()].capitalize(), font(70, True))
-    d.line([pad, 550, W - pad, 550], fill=0, width=4)
+    # --- Data: dia grande a esquerda, semana e mes a direita ---
+    d.text((PAD + 190, 140), str(hoje.day), font=font(270, True), fill=0, anchor="mm")
+    x = PAD + 430
+    txt(d, (x, 62), DIAS[hoje.weekday()].capitalize(), font(64, True))
+    txt(d, (x, 146), MESES[hoje.month - 1].capitalize() + " " + str(hoje.year), font(46), fill=70)
+    txt(d, (x, 208), "Semana %d  ·  Dia %d do ano" % (
+        hoje.isocalendar()[1], hoje.timetuple().tm_yday), font(30), fill=90)
+    d.line([PAD, 280, W - PAD, 280], fill=0, width=4)
 
-    # --- Mini calendario (domingo primeiro) ---
-    top = 570
-    cw = (W - 2 * pad) // 7
-    ch = 58
-    for i, s in enumerate(["D", "S", "T", "Q", "Q", "S", "S"]):
-        centered(d, top, s, font(30, True), fill=90, cx=pad + cw * i + cw // 2)
+    # --- Calendario ---
+    top, cw, ch = 296, (W - 2 * PAD) // 7, 48
+    for i, s in enumerate("DSTQQSS"):
+        centered(d, top, s, font(28, True), fill=90, cx=PAD + cw * i + cw // 2)
     fer = feriados(hoje.year)
-    for r, sem in enumerate(calendar.Calendar(firstweekday=6).monthdayscalendar(hoje.year, hoje.month)):
+    for r, sem in enumerate(calendar.Calendar(6).monthdayscalendar(hoje.year, hoje.month)):
         for i, n in enumerate(sem):
             if not n:
                 continue
-            cx = pad + cw * i + cw // 2
-            cy = top + 52 + r * ch
+            cx, cy = PAD + cw * i + cw // 2, top + 44 + r * ch
             eh_fer = date(hoje.year, hoje.month, n) in fer
             if n == hoje.day:
-                d.rounded_rectangle([cx - 32, cy - 4, cx + 32, cy + 50], 10, fill=0)
-                centered(d, cy, str(n), font(36, True), fill=255, cx=cx)
+                d.rounded_rectangle([cx - 30, cy - 4, cx + 30, cy + 40], 9, fill=0)
+                centered(d, cy, str(n), font(32, True), fill=255, cx=cx)
             else:
-                centered(d, cy, str(n), font(36, eh_fer), fill=150 if i in (0, 6) else 0, cx=cx)
+                centered(d, cy, str(n), font(32, eh_fer), fill=150 if i in (0, 6) else 0, cx=cx)
                 if eh_fer:
-                    d.ellipse([cx - 4, cy + 44, cx + 4, cy + 52], fill=0)
-    yb = top + 52 + 6 * ch + 5
-    d.line([pad, yb, W - pad, yb], fill=170, width=2)
+                    d.ellipse([cx - 4, cy + 37, cx + 4, cy + 45], fill=0)
 
-    # --- Semana, dia do ano, proximo feriado ---
-    txt(d, (pad, yb + 20), "Semana %d  ·  Dia %d do ano" % (hoje.isocalendar()[1],
-        hoje.timetuple().tm_yday), font(34), fill=40)
+    # --- Proximo feriado ---
+    y = 638
+    d.line([PAD, y, W - PAD, y], fill=170, width=2)
     dt, nome = proximo_feriado(hoje)
     falta = (dt - hoje).days
-    txt(d, (pad, yb + 66), "Próximo feriado: %s" % nome, font(34, True))
     quando = "hoje!" if falta == 0 else ("amanhã" if falta == 1 else "em %d dias" % falta)
-    txt(d, (pad, yb + 110), "%s, %d/%d — %s" % (DIAS_CURTO[dt.weekday()], dt.day, dt.month, quando),
-        font(34), fill=40)
+    txt(d, (PAD, y + 16), "Próximo feriado: %s" % nome, font(34, True))
+    txt(d, (PAD, y + 60), "%s, %d/%d — %s" % (DIAS_CURTO[dt.weekday()], dt.day, dt.month, quando),
+        font(32), fill=40)
 
-    # --- Clima do dia ---
-    yc = yb + 165
-    d.line([pad, yc, W - pad, yc], fill=0, width=4)
+    # --- Contador da viagem (faixa preta) ---
+    y = 752
+    destino, ida = VIAGEM
+    n = (ida - hoje).days
+    if n >= 0:
+        d.rounded_rectangle([PAD, y, W - PAD, y + 130], 16, fill=0)
+        txt(d, (PAD + 34, y + 24), "VIAGEM PARA " + destino.upper(), font(40, True), fill=255)
+        txt(d, (PAD + 34, y + 80), "%s, %d de %s" % (
+            DIAS[ida.weekday()].capitalize(), ida.day, MESES[ida.month - 1]), font(30), fill=200)
+        if n == 0:
+            d.text((W - PAD - 34, y + 65), "É HOJE!", font=font(62, True), fill=255, anchor="rm")
+        else:
+            num = str(n)
+            d.text((W - PAD - 34, y + 62), num, font=font(100, True), fill=255, anchor="rm")
+            wn = text_w(d, num, font(100, True))
+            rot = ("falta", "dia") if n == 1 else ("faltam", "dias")
+            for k, s in enumerate(rot):
+                d.text((W - PAD - 54 - wn, y + 46 + 38 * k), s, font=font(32), fill=200, anchor="rm")
+
+    # --- Clima ---
+    y = 896
     if weather:
         dly = weather["daily"]
         desc, kind = wmo(dly["weather_code"][0])
-        icon(d, kind, pad + 80, yc + 100, 120)
-        txt(d, (pad + 190, yc + 38), CIDADE, font(28, True), fill=90)
-        txt(d, (pad + 190, yc + 76), desc, font(40, True))
-        txt(d, (pad + 190, yc + 128), "máx %d°  ·  mín %d°  ·  chuva %d%%" % (
+        icon(d, kind, PAD + 80, y + 85, 110)
+        txt(d, (PAD + 190, y + 6), CIDADE, font(28, True), fill=90)
+        txt(d, (PAD + 190, y + 42), desc, font(40, True))
+        txt(d, (PAD + 190, y + 94), "máx %d°  ·  mín %d°  ·  chuva %d%%" % (
             round(dly["temperature_2m_max"][0]), round(dly["temperature_2m_min"][0]),
-            dly["precipitation_probability_max"][0]), font(34), fill=40)
+            dly["precipitation_probability_max"][0]), font(32), fill=40)
+        txt(d, (PAD + 190, y + 138), "Nascer do sol %s   ·   Pôr do sol %s" % (
+            dly["sunrise"][0][-5:], dly["sunset"][0][-5:]), font(32), fill=40)
         cur = (weather.get("current") or {}).get("temperature_2m")
         if cur is not None:
-            right = W - pad
-            d.text((right, yc + 36), "AGORA", font=font(26, True), fill=90, anchor="ra")
-            d.text((right, yc + 62), "%d°" % round(cur), font=font(84, True), anchor="ra")
-        txt(d, (pad + 190, yc + 176), "Nascer do sol %s   ·   Pôr do sol %s" % (
-            dly["sunrise"][0][-5:], dly["sunset"][0][-5:]), font(34), fill=40)
+            d.text((W - PAD, y + 6), "AGORA", font=font(26, True), fill=90, anchor="ra")
+            d.text((W - PAD, y + 32), "%d°" % round(cur), font=font(80, True), anchor="ra")
     else:
-        txt(d, (pad, yc + 60), "Sem dados de clima", font(44), fill=90)
+        txt(d, (PAD, y + 50), "Sem dados de clima", font(44), fill=90)
+    # --- Phrasal verb do dia ---
+    y = 1086
+    d.line([PAD, y, W - PAD, y], fill=0, width=4)
+    verbo, sig, expl, ex, trad = VERBOS[(hoje - INICIO_VERBOS).days % len(VERBOS)]
+    txt(d, (PAD, y + 16), "PHRASAL VERB DO DIA", font(26, True), fill=90)
+    y += 52
+    txt(d, (PAD, y), verbo, font(54, True))
+    y += 64
+    for texto, f, cor, passo in ((sig.capitalize() + ". " + expl, font(30), 40, 38),
+                                 ("“%s”" % ex, font(34, True), 0, 44),
+                                 (trad, font(28), 90, 36)):
+        for ln in wrap(d, texto, f, W - 2 * PAD):
+            txt(d, (PAD, y), ln, f, fill=cor)
+            y += passo
+        y += 4
 
     # --- Rodape ---
-    footer_y = H - 70
+    fy = H - 60
     rod = "Última atualização: %s" % now.strftime("%d/%m/%Y %H:%M")
     if battery:
         rod += "   ·   Bateria %s%%" % battery
-    d.line([pad, footer_y, W - pad, footer_y], fill=170, width=2)
-    txt(d, (pad, footer_y + 16), rod, font(28), fill=90)
+    d.line([PAD, fy, W - PAD, fy], fill=170, width=2)
+    txt(d, (PAD, fy + 14), rod, font(26), fill=90)
     return img
 
 
